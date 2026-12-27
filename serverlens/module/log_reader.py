@@ -6,13 +6,14 @@ import os
 import re
 import subprocess
 import sys
-import time
 from datetime import datetime
 from typing import Any
 
 from serverlens.config import Config
 from serverlens.mcp.tool import Tool
 from serverlens.module.base import ModuleInterface, ToolResult
+from serverlens.module.line_search import LinePattern, search_lines
+from serverlens.security.log_masker import LogMasker
 from serverlens.security.path_guard import PathGuard
 
 _TS_NGINX = re.compile(
@@ -28,8 +29,13 @@ class LogReader(ModuleInterface):
         self._dir_sources: dict[str, dict[str, Any]] = {}
         self._docker_sources: dict[str, dict[str, Any]] = {}
         self._path_guard = PathGuard()
+        self._maskers: dict[str, LogMasker] = {}
 
         for source in config.get_log_sources():
+            masker = LogMasker.from_source(source)
+            if masker is not None:
+                self._maskers[source["name"]] = masker
+
             src_type = source.get("type", "file")
             if src_type == "directory":
                 self._dir_sources[source["name"]] = {
@@ -188,13 +194,13 @@ class LogReader(ModuleInterface):
             if output is None:
                 return self.error(f"Cannot read Docker logs for container: {ds['container']}")
             result_lines = output.rstrip("\n").split("\n") if output.strip() else []
-            return self.ok("\n".join(result_lines[-lines:]))
+            return self.ok("\n".join(self._mask(source, result_lines[-lines:])))
 
         path = self._resolve_source(source)
         if path is None:
             return self.error(f"Unknown or inaccessible log source: {source}")
         result = _read_last_lines(path, lines)
-        return self.ok("\n".join(result))
+        return self.ok("\n".join(self._mask(source, result)))
 
     def _search(self, args: dict[str, Any]) -> ToolResult:
         source = args.get("source", "")
@@ -205,57 +211,28 @@ class LogReader(ModuleInterface):
         if not query:
             return self.error("Query must not be empty")
 
-        if use_regex:
-            try:
-                pattern = re.compile(query)
-            except re.error:
-                return self.error("Invalid regex pattern")
-        else:
-            pattern = None
+        try:
+            pattern = LinePattern(query) if use_regex else None
+        except ValueError as e:
+            return self.error(str(e))
+
+        masker = self._masker_for(source)
 
         if self._is_docker_source(source):
             ds = self._docker_sources[source]
             output = self._docker_logs(ds["container"])
             if output is None:
                 return self.error(f"Cannot read Docker logs for container: {ds['container']}")
-            matches: list[str] = []
-            for raw_line in output.split("\n"):
-                if len(matches) >= max_lines:
-                    break
-                line = raw_line.rstrip("\r")
-                if pattern is not None:
-                    if pattern.search(line):
-                        matches.append(line)
-                elif query in line:
-                    matches.append(line)
-            if not matches:
-                return self.ok(f"No matches found for query: {query}")
-            return self.ok("\n".join(matches))
-
-        path = self._resolve_source(source)
-        if path is None:
-            return self.error(f"Unknown or inaccessible log source: {source}")
-
-        matches = []
-        start = time.monotonic()
-        timeout = 5.0
-
-        try:
-            with open(path, "r", encoding="utf-8", errors="replace") as fh:
-                for raw_line in fh:
-                    if len(matches) >= max_lines:
-                        break
-                    if time.monotonic() - start > timeout:
-                        matches.append(f"[TIMEOUT: search exceeded {timeout}s limit]")
-                        break
-                    line = raw_line.rstrip("\n\r")
-                    if pattern is not None:
-                        if pattern.search(line):
-                            matches.append(line)
-                    elif query in line:
-                        matches.append(line)
-        except OSError:
-            return self.error("Cannot read log file")
+            matches = search_lines(output.split("\n"), query, pattern, max_lines, masker)
+        else:
+            path = self._resolve_source(source)
+            if path is None:
+                return self.error(f"Unknown or inaccessible log source: {source}")
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    matches = search_lines(fh, query, pattern, max_lines, masker)
+            except OSError:
+                return self.error("Cannot read log file")
 
         if not matches:
             return self.ok(f"No matches found for query: {query}")
@@ -323,7 +300,7 @@ class LogReader(ModuleInterface):
             result_lines = output.rstrip("\n").split("\n") if output.strip() else []
             if not result_lines:
                 return self.ok("No entries found in the specified time range")
-            return self.ok("\n".join(result_lines[:max_lines]))
+            return self.ok("\n".join(self._mask(source, result_lines[:max_lines])))
 
         path = self._resolve_source(source)
         if path is None:
@@ -343,9 +320,19 @@ class LogReader(ModuleInterface):
 
         if not matches:
             return self.ok("No entries found in the specified time range")
-        return self.ok("\n".join(matches))
+        return self.ok("\n".join(self._mask(source, matches)))
 
     # ------------------------------------------------------------------
+
+    def _masker_for(self, source: str) -> LogMasker | None:
+        # Same order as in _resolve_source: the full name first, then "directory/file".
+        if source in self._sources or source in self._docker_sources:
+            return self._maskers.get(source)
+        return self._maskers.get(source.split("/", 1)[0])
+
+    def _mask(self, source: str, lines: list[str]) -> list[str]:
+        masker = self._masker_for(source)
+        return lines if masker is None else [masker.mask(line) for line in lines]
 
     def _resolve_source(self, name: str) -> str | None:
         if name in self._sources:

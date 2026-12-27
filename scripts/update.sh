@@ -39,6 +39,7 @@ set -euo pipefail
 
 INSTALL_DIR="/opt/serverlens"
 CONFIG_DIR="/etc/serverlens"
+SERVICES=(serverlens serverlens-cloud)
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
@@ -196,16 +197,16 @@ copy_files() {
     cp "${SCRIPT_DIR}/config.example.yaml" "${INSTALL_DIR}/" 2>/dev/null || true
     ok "Files updated in ${INSTALL_DIR}"
 
-    if [[ -f "${SCRIPT_DIR}/etc/serverlens.service" ]]; then
-        local current="/etc/systemd/system/serverlens.service"
-        if [[ -f "$current" ]]; then
-            if ! diff -q "${SCRIPT_DIR}/etc/serverlens.service" "$current" &>/dev/null; then
-                cp "${SCRIPT_DIR}/etc/serverlens.service" "$current"
-                systemctl daemon-reload
-                ok "Systemd unit updated"
-            fi
+    local svc
+    for svc in "${SERVICES[@]}"; do
+        local new="${SCRIPT_DIR}/etc/${svc}.service"
+        local current="/etc/systemd/system/${svc}.service"
+        if [[ -f "$new" && -f "$current" ]] && ! diff -q "$new" "$current" &>/dev/null; then
+            cp "$new" "$current"
+            systemctl daemon-reload
+            ok "Systemd unit ${svc} updated"
         fi
-    fi
+    done
 }
 
 update_dependencies() {
@@ -223,28 +224,29 @@ update_dependencies() {
 verify() {
     echo -e "\n${BOLD}[5/5] Verification${NC}"
 
-    if [[ -f "${CONFIG_DIR}/config.yaml" ]]; then
-        if "${INSTALL_DIR}/venv/bin/python" -m serverlens validate-config --config "${CONFIG_DIR}/config.yaml" &>/dev/null; then
-            ok "Configuration is valid"
+    local config
+    for config in "${CONFIG_DIR}/config.yaml" "${CONFIG_DIR}/config-cloud.yaml"; do
+        [[ -f "$config" ]] || continue
+        if "${INSTALL_DIR}/venv/bin/python" -m serverlens validate-config --config "$config" &>/dev/null; then
+            ok "Configuration is valid: ${config}"
         else
             warn "Configuration validation failed — new settings may have been added"
-            warn "Check: serverlens validate-config --config ${CONFIG_DIR}/config.yaml"
+            warn "Check: serverlens validate-config --config ${config}"
         fi
-    fi
+    done
 
-    if $DO_RESTART; then
-        if systemctl is-active serverlens &>/dev/null; then
-            systemctl restart serverlens
-            ok "Service restarted"
+    local svc
+    for svc in "${SERVICES[@]}"; do
+        if ! systemctl is-active "$svc" &>/dev/null; then
+            if $DO_RESTART; then info "Service ${svc} was not running; no restart needed"; fi
+        elif $DO_RESTART; then
+            systemctl restart "$svc"
+            ok "Service ${svc} restarted"
         else
-            info "Service was not running; no restart needed"
-        fi
-    else
-        if systemctl is-active serverlens &>/dev/null; then
-            warn "Service is running but was not restarted. To restart: sudo systemctl restart serverlens"
+            warn "Service ${svc} is running the old code. To restart: sudo systemctl restart ${svc}"
             warn "Or run with --restart"
         fi
-    fi
+    done
 
     local commit
     commit=$(cd "$SCRIPT_DIR" && git rev-parse --short HEAD 2>/dev/null || echo "n/a")

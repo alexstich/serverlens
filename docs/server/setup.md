@@ -69,6 +69,7 @@ The script connects to PostgreSQL, shows available databases and tables, creates
 |---------------------|:--------------:|
 | MCP proxy over SSH (recommended) | **No** — the MCP proxy starts ServerLens over SSH itself |
 | SSE over SSH tunnel | **Yes** — ServerLens must run continuously |
+| HTTP behind a reverse proxy | **Yes** — see [Access from cloud MCP clients](cloud.md) |
 
 ---
 
@@ -82,7 +83,7 @@ Main file: `/etc/serverlens/config.yaml`
 server:
   host: "127.0.0.1"    # localhost ONLY (security)
   port: 9600            # port for SSE transport
-  transport: "sse"      # "sse" or "stdio"
+  transport: "sse"      # "sse", "http" or "stdio"
 ```
 
 > **Important:** `host` may only be `127.0.0.1`, `localhost`, or `::1`. ServerLens does not accept external connections — only via SSH tunnel or stdio.
@@ -95,7 +96,7 @@ auth:
     - hash: "$argon2id$v=19$m=65536,t=4,p=1$..."   # token hash
       created: "2026-03-25"
       expires: "2026-06-25"                          # 90 days
-  max_failed_attempts: 5    # lockout after 5 failed attempts
+  max_failed_attempts: 5    # lockout after 5 failed attempts (0 — no lockout)
   lockout_minutes: 15       # lockout duration
 ```
 
@@ -170,8 +171,11 @@ logs:
       pattern: "*.log"             # glob pattern (default *.log)
       format: "plain"
       max_lines: 5000
+      mask_fields: ["email", "text"]  # JSON logs: hide values of these keys, at any depth
+      redact: ["session"]          # same rules as configs; for any log
 ```
 
+- `mask_fields` / `redact` — hide values before a line leaves the server. With either of them set, the automatic redaction below applies to the source too. Malformed rules are a config error.
 - `type: "directory"` — ServerLens finds files by pattern automatically and lists them in `logs_list` with sizes and dates.
 - Files are addressed as `"myapp_api_logs/20251031.log"` in the `source` parameter.
 - Useful for daily-rotated logs (Yii, Laravel, etc.).
@@ -318,6 +322,8 @@ journal:
     - "nginx"
     - "postgresql"
     - "rabbitmq-server"
+  mask_fields: ["email"]        # same as for log sources (optional)
+  redact: []
 ```
 
 Provides `journal_units`, `journal_tail`, `journal_search` (see [API Reference](api.md#systemd-journal-journalreader)).

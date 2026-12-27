@@ -5,6 +5,8 @@ from typing import Any
 
 import yaml
 
+from serverlens.security.log_masker import LogMasker
+
 
 class Config:
     def __init__(self, data: dict[str, Any]) -> None:
@@ -131,6 +133,9 @@ class Config:
 
     # --- Journal ---
 
+    def get_journal_section(self) -> dict[str, Any]:
+        return self.get("journal", {}) or {}
+
     def is_journal_enabled(self) -> bool:
         return bool(self.get("journal.enabled", False))
 
@@ -145,8 +150,18 @@ class Config:
             )
 
         transport = self.get_transport()
-        if transport not in ("sse", "stdio"):
-            raise RuntimeError("server.transport must be 'sse' or 'stdio'")
+        if transport not in ("http", "sse", "stdio"):
+            raise RuntimeError("server.transport must be 'http', 'sse' or 'stdio'")
 
-        if transport == "sse" and not self.get_tokens():
-            raise RuntimeError("auth.tokens must not be empty for SSE transport")
+        if transport in ("http", "sse") and not self.get_tokens():
+            raise RuntimeError(f"auth.tokens must not be empty for {transport} transport")
+
+        if self.get_max_failed_attempts() < 0:
+            raise RuntimeError("auth.max_failed_attempts must be 0 (no lockout) or greater")
+
+        masked = [(f"logs source '{s.get('name')}'", s) for s in self.get_log_sources()]
+        for where, section in [*masked, ("journal", self.get_journal_section())]:
+            try:
+                LogMasker.from_source(section)
+            except ValueError as e:
+                raise RuntimeError(f"{where}: {e}") from e

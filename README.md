@@ -50,7 +50,7 @@ Within a table, `allowed_fields` is the boundary that matters: a column listed t
 | Layer | Protection |
 |-------|-----------|
 | Network | SSH with key auth — standard, proven, no extra ports |
-| Transport | MCP over stdio — no HTTP endpoints, no open ports on the server |
+| Transport | MCP over stdio — no HTTP endpoints, no open ports on the server. [HTTP for cloud clients](docs/server/cloud.md) is optional and runs as a separate service with its own whitelist |
 | Server agent | Read-only by design — no write/modify/delete operations exist in the code |
 | Database | Structured queries only, whitelisted tables/fields, no raw SQL |
 | Configs | Automatic secret redaction (`[REDACTED]`) |
@@ -125,6 +125,7 @@ On the server, all ServerLens read-only tools remain available (logs, configs, D
 | **[Quick start](docs/quickstart.md)** | Step-by-step setup from zero to a working system |
 | [Architecture](docs/architecture.md) | How the system is built, components, data flow |
 | [Server setup](docs/server/setup.md) | Detailed ServerLens configuration |
+| [Access from cloud MCP clients](docs/server/cloud.md) | HTTP transport behind a reverse proxy, for claude.ai and cloud sessions |
 | [API Reference](docs/server/api.md) | Reference for all tools |
 | [MCP client](docs/client.md) | Installing and configuring the MCP client |
 | [MCP client — guide for an AI agent](docs/llm-install.md) | Instructions an agent (Claude Code, Cursor, Codex) follows to install and connect the client |

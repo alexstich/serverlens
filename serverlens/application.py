@@ -16,6 +16,7 @@ from serverlens.module.journal_reader import JournalReader
 from serverlens.module.log_reader import LogReader
 from serverlens.module.system_info import SystemInfo
 from serverlens.transport.base import TransportInterface
+from serverlens.transport.http import HttpTransport
 from serverlens.transport.sse import SseTransport
 from serverlens.transport.stdio import StdioTransport
 
@@ -106,12 +107,19 @@ class Application:
             print("[ServerLens] Module loaded: JournalReader", file=sys.stderr)
 
     def _create_transport(self) -> None:
-        if self._config.get_transport() == "sse":
-            auth = TokenAuth(self._config)
-            self._transport = SseTransport(
+        network_transports = {"http": HttpTransport, "sse": SseTransport}
+        transport_class = network_transports.get(self._config.get_transport())
+        if transport_class is not None:
+            if self._config.get_max_failed_attempts() == 0:
+                print(
+                    "[ServerLens] Warning: auth.max_failed_attempts is 0 — "
+                    "lockout after failed attempts is off",
+                    file=sys.stderr,
+                )
+            self._transport = transport_class(
                 self._config.get_server_host(),
                 self._config.get_server_port(),
-                auth,
+                TokenAuth(self._config),
             )
         else:
             self._transport = StdioTransport()
