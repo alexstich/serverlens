@@ -16,6 +16,7 @@ INSTALL_DIR="/opt/serverlens"
 CONFIG_DIR="/etc/serverlens"
 LOG_DIR="/var/log/serverlens"
 SERVICE_USER="serverlens"
+SERVICES=(serverlens serverlens-cloud)
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BOLD='\033[1m'; NC='\033[0m'
@@ -53,7 +54,9 @@ info "This will remove ServerLens from this server."
 info "Detected components:"
 echo ""
 
-[[ -f /etc/systemd/system/serverlens.service ]] && info "  systemd service" || true
+for svc in "${SERVICES[@]}"; do
+    [[ -f "/etc/systemd/system/${svc}.service" ]] && info "  systemd service ${svc}" || true
+done
 [[ -d "$INSTALL_DIR" ]] && info "  $INSTALL_DIR ($(du -sh "$INSTALL_DIR" 2>/dev/null | cut -f1))" || true
 [[ -d "$CONFIG_DIR" ]] && info "  $CONFIG_DIR" || true
 [[ -d "$LOG_DIR" ]] && info "  $LOG_DIR ($(du -sh "$LOG_DIR" 2>/dev/null | cut -f1))" || true
@@ -68,17 +71,19 @@ if ! $AUTO_YES; then
     fi
 fi
 
-# 1. Stop and disable systemd service
+# 1. Stop and disable systemd services
 echo -e "\n${BOLD}[1/5] Systemd service${NC}"
-if [[ -f /etc/systemd/system/serverlens.service ]]; then
-    systemctl stop serverlens 2>/dev/null || true
-    systemctl disable serverlens 2>/dev/null || true
-    rm -f /etc/systemd/system/serverlens.service
-    systemctl daemon-reload 2>/dev/null || true
-    ok "Service stopped and removed"
-else
-    ok "No service file found (skipped)"
-fi
+for svc in "${SERVICES[@]}"; do
+    if [[ -f "/etc/systemd/system/${svc}.service" ]]; then
+        systemctl stop "$svc" 2>/dev/null || true
+        systemctl disable "$svc" 2>/dev/null || true
+        rm -f "/etc/systemd/system/${svc}.service"
+        systemctl daemon-reload 2>/dev/null || true
+        ok "Service ${svc} stopped and removed"
+    else
+        ok "No ${svc} service file found (skipped)"
+    fi
+done
 
 # 2. Remove application directory
 echo -e "\n${BOLD}[2/5] Application directory${NC}"

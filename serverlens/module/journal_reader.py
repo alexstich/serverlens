@@ -3,18 +3,18 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import time
 from typing import Any, Callable
 
 from serverlens.config import Config
 from serverlens.mcp.tool import Tool
 from serverlens.module.base import ModuleInterface, ToolResult
+from serverlens.module.line_search import LinePattern, search_lines
+from serverlens.security.log_masker import LogMasker
 
 _TAIL_MAX_LINES = 500
 _SEARCH_MAX_MATCHES = 1000
 _SEARCH_SCAN_LINES = 50000
 _TIME_SPEC_MAX_LENGTH = 64
-_SEARCH_TIMEOUT_SECONDS = 5.0
 
 # journalctl time specs: "2026-07-18", "2026-07-18 10:00:00", "3 days ago",
 # "yesterday", "now", "-2h", "+5min". Defense in depth on top of list-args exec.
@@ -27,6 +27,7 @@ class JournalReader(ModuleInterface):
     def __init__(self, config: Config, executor: Executor | None = None) -> None:
         self._enabled = config.is_journal_enabled()
         self._allowed_units = config.get_allowed_journal_units()
+        self._masker = LogMasker.from_source(config.get_journal_section())
         self._executor: Executor = executor if executor is not None else _default_executor
 
     def get_tools(self) -> list[Tool]:
@@ -95,6 +96,8 @@ class JournalReader(ModuleInterface):
         if not output:
             return self.ok(f"Journal is empty for unit: {unit}")
 
+        if self._masker is not None:
+            output = "\n".join(self._masker.mask(line) for line in output.split("\n"))
         return self.ok(output)
 
     def _search(self, args: dict[str, Any]) -> ToolResult:
@@ -111,12 +114,10 @@ class JournalReader(ModuleInterface):
         if not query:
             return self.error("Query must not be empty")
 
-        pattern = None
-        if use_regex:
-            try:
-                pattern = re.compile(query)
-            except re.error:
-                return self.error("Invalid regex pattern")
+        try:
+            pattern = LinePattern(query) if use_regex else None
+        except ValueError as e:
+            return self.error(str(e))
 
         for param_name, time_spec in (("since", since), ("until", until)):
             if time_spec is not None and not _is_valid_time_spec(time_spec):
@@ -129,7 +130,9 @@ class JournalReader(ModuleInterface):
             return self.error(f"Failed to read journal for unit: {unit}")
 
         # Filtering is done here in Python: user query never reaches the shell.
-        matches = _filter_lines(output.split("\n"), query, pattern, max_matches)
+        matches = search_lines(
+            filter(None, output.split("\n")), query, pattern, max_matches, self._masker,
+        )
 
         if not matches:
             return self.ok(f"No matches found for query: {query}")
@@ -157,36 +160,6 @@ def _is_valid_time_spec(time_spec: str) -> bool:
     if not time_spec or len(time_spec) > _TIME_SPEC_MAX_LENGTH:
         return False
     return bool(_TIME_SPEC_RE.match(time_spec))
-
-
-def _filter_lines(
-    lines: list[str],
-    query: str,
-    pattern: re.Pattern[str] | None,
-    max_matches: int,
-) -> list[str]:
-    matches: list[str] = []
-    start = time.monotonic()
-
-    for line in lines:
-        if len(matches) >= max_matches:
-            break
-
-        if time.monotonic() - start > _SEARCH_TIMEOUT_SECONDS:
-            matches.append(f"[TIMEOUT: search exceeded {_SEARCH_TIMEOUT_SECONDS}s limit]")
-            break
-
-        line = line.rstrip("\n\r")
-        if not line:
-            continue
-
-        if pattern is not None:
-            if pattern.search(line):
-                matches.append(line)
-        elif query in line:
-            matches.append(line)
-
-    return matches
 
 
 def _default_executor(command: list[str]) -> str | None:

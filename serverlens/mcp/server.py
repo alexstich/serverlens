@@ -10,6 +10,10 @@ from serverlens.mcp.tool import Tool
 from serverlens.module.base import ModuleInterface
 
 
+# Newest last. 2025-03-26 is left out: it obliges a server to accept JSON-RPC batches.
+SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-06-18")
+
+
 class Server:
     def __init__(
         self,
@@ -33,10 +37,17 @@ class Server:
     ) -> dict[str, Any] | None:
         method = message.get("method")
         msg_id = message.get("id")
-        params = message.get("params", {})
 
         if msg_id is None:
             return None
+
+        params = {} if message.get("params") is None else message["params"]
+        if not isinstance(params, dict):
+            return _jsonrpc_error(msg_id, -32602, "params must be an object")
+        if params.get("arguments") is None:
+            params = {**params, "arguments": {}}
+        if not isinstance(params["arguments"], dict):
+            return _jsonrpc_error(msg_id, -32602, "arguments must be an object")
 
         if self._rate_limiter and not self._rate_limiter.allow(client_ip):
             return _jsonrpc_error(msg_id, -32000, "Rate limit exceeded")
@@ -71,8 +82,13 @@ class Server:
     def _handle_initialize(
         self, msg_id: int | str, params: dict[str, Any], _ip: str
     ) -> dict[str, Any]:
+        requested = params.get("protocolVersion")
+        version = (
+            requested if requested in SUPPORTED_PROTOCOL_VERSIONS
+            else SUPPORTED_PROTOCOL_VERSIONS[-1]
+        )
         return _jsonrpc_response(msg_id, {
-            "protocolVersion": "2024-11-05",
+            "protocolVersion": version,
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "ServerLens", "version": "1.0.0"},
         })

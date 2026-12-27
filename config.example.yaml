@@ -5,7 +5,7 @@
 server:
   host: "127.0.0.1"
   port: 9600
-  transport: "sse"          # "sse" or "stdio"
+  transport: "sse"          # "sse", "http" or "stdio"
 
 auth:
   tokens:
@@ -63,6 +63,8 @@ logs:
     #   pattern: "*.log"
     #   format: "plain"
     #   max_lines: 3000
+    #   mask_fields: ["email", "text"]   # JSON logs: hide values of these keys
+    #   redact: []                       # same rules as configs; for any log
 
 configs:
   sources:
@@ -164,3 +166,5 @@ journal:
     - "nginx"
     - "postgresql"
     - "rabbitmq-server"
+  # mask_fields: ["email"]   # same as for log sources
+  # redact: []

@@ -15,4 +15,6 @@ class Tool:
             "name": self.name,
             "description": self.description,
             "inputSchema": self.input_schema,
+            # Every ServerLens tool only reads; clients use the hint in permission prompts.
+            "annotations": {"readOnlyHint": True},
         }

@@ -16,6 +16,7 @@ dependencies = [
     "argon2-cffi>=23.1",
     "openpyxl>=3.1",
     "defusedxml>=0.7",
+    "regex>=2023.6.3",
 ]
 
 [project.optional-dependencies]

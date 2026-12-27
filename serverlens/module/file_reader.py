@@ -15,6 +15,7 @@ from typing import Any, Iterator
 from serverlens.config import Config
 from serverlens.mcp.tool import Tool
 from serverlens.module.base import ModuleInterface, ToolResult
+from serverlens.module.line_search import SEARCH_TIMEOUT, TIMEOUT_NOTE, LinePattern
 from serverlens.security.redactor import Redactor
 
 # Never served, whatever the source config says: private keys and env files.
@@ -32,7 +33,6 @@ _MAX_RECURSIVE_SCAN = 100_000
 _MAX_READ_LINES = 2000
 _MAX_SEARCH_LINES = 1000
 _MAX_XLSX_CELLS = 10_000
-_SEARCH_TIMEOUT = 5.0
 _SNIFF_BYTES = 8192
 
 _CELL_RE = re.compile(r"^([A-Za-z]{1,3})(\d{1,7})$")
@@ -376,23 +376,27 @@ class FileReader(ModuleInterface):
         limit = max(1, min(int(args.get("lines", 200)), _MAX_SEARCH_LINES))
         if args.get("regex", False):
             try:
-                pattern = re.compile(query)
-            except re.error:
-                return self.error("Invalid regex pattern")
-            match = lambda s: pattern.search(s) is not None  # noqa: E731
+                pattern = LinePattern(query)
+            except ValueError as e:
+                return self.error(str(e))
+            match = lambda s: pattern.matches(s, deadline)  # noqa: E731
         else:
             lowered = query.lower()
             match = lambda s: lowered in s.lower()  # noqa: E731
 
         matches: list[str] = []
-        start = time.monotonic()
+        deadline = time.monotonic() + SEARCH_TIMEOUT
         with open(real, "r", encoding=encoding, errors="replace", newline="") as f:
             for number, line in enumerate(f, start=1):
-                if time.monotonic() - start > _SEARCH_TIMEOUT:
-                    matches.append(f"[TIMEOUT: search exceeded {_SEARCH_TIMEOUT}s limit]")
-                    break
                 line = line.rstrip("\r\n")
-                if match(line):
+                try:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError
+                    found = match(line)
+                except TimeoutError:
+                    matches.append(TIMEOUT_NOTE)
+                    break
+                if found:
                     matches.append(f"{number}: {line}")
                     if len(matches) >= limit:
                         break

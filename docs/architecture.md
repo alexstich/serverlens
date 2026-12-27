@@ -200,6 +200,10 @@ MCP client ←HTTP SSE→ ServerLens (via SSH tunnel)
 - Bearer token for authentication
 - Requires SSH tunnel: `ssh -L 9600:127.0.0.1:9600 user@server`
 
+### Streamable HTTP (cloud clients)
+
+Stateless `POST /mcp` with a Bearer token, behind a TLS reverse proxy. Setup: [server/cloud.md](server/cloud.md).
+
 ---
 
 ## Repository layout
